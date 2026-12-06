@@ -1,0 +1,8 @@
+{
+        "$schema": "raw.githubusercontent.com/DanielGavin/ols/master/misc/odinfmt.schema.json",
+        "tabs": true,
+        "tabs_width": 4,
+        "align_struct_fields": true,
+        "align_struct_declarations": true,
+        "inline_single_stmt_case": true
+}
