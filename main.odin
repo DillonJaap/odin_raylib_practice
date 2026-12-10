@@ -301,9 +301,8 @@ main :: proc() {
 			if ticked(state.size_ticker) {
 				state.is_growing = !state.is_growing
 			}
-		}
 
-		{ 	// handle collisions
+			// handle player health
 			for &enemy in state.enemies {
 				enemy.is_active or_continue
 				if is_colliding(
@@ -315,6 +314,9 @@ main :: proc() {
 					state.player_color = rl.RED
 				}
 			}
+		}
+
+		{ 	// handle collisions
 		}
 
 		// timers
