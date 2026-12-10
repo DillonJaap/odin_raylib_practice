@@ -314,15 +314,6 @@ main :: proc() {
 				) {
 					state.player_color = rl.RED
 				}
-
-				for &bullet in state.bullets {
-					bullet.is_firing or_continue
-					if is_colliding(enemy.position, bullet.position, enemy.size, BULLET_SIZE) {
-						bullet.is_firing = false
-						enemy.health -= 1
-						if enemy.health <= 0 do enemy.is_active = false
-					}
-				}
 			}
 		}
 
