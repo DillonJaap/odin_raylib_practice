@@ -1,6 +1,5 @@
 package main
 
-
 Timer :: struct {
 	active: bool,
 	time  : int,

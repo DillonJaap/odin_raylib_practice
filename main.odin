@@ -1,17 +1,26 @@
 package main
 
+import "core:fmt"
 import "core:math"
 import "core:math/rand"
+import "core:strings"
 import rl "vendor:raylib"
 
 PLAYER_SPEED :: 4
-BULLET_SPEED :: 30
-BULLET_SIZE :: 4
-MAX_BULLETS :: 64
+BULLET_SPEED :: 45
+BULLET_SIZE :: 4.5
+MAX_BULLETS :: 128
 MAX_ENEMIES :: 128
-RELOAD_TIME :: 4 // timed in frames
+RELOAD_TIME :: 2 // timed in frames
 PLAYER_SIZE_TIME :: 80
 HALF_SQRT_TWO: f32 : math.SQRT_TWO / 2
+
+// Controller Deadzones
+DEADZONE :: 0.1
+
+// Extra gamepad mappings, embedded at compile time. Used to update GLFW's
+// mappings at runtime (see the SetGamepadMappings call in main).
+GAMEPAD_MAPPINGS :: #load("gamepad_mappings.txt", string)
 
 // enemy consts
 ENEMY_SWITCH_DIRECTION_TIME :: 20
@@ -40,7 +49,7 @@ direction_vectors := [Direction]rl.Vector2 {
 
 Bullet :: struct {
 	position : rl.Vector2,
-	direction: Direction,
+	direction: rl.Vector2,
 	is_firing: bool,
 }
 
@@ -72,8 +81,8 @@ EnemyType :: enum {
 }
 
 Enemies := [EnemyType]Enemy {
-	.Basic = {health = 5, size = 14, speed = 2, color = rl.VIOLET},
-	.Evil = {health = 20, size = 10, speed = 6, color = rl.RED},
+	.Basic = {health = 5, size = 16, speed = 2, color = rl.VIOLET},
+	.Evil = {health = 10, size = 20, speed = 4, color = rl.RED},
 }
 
 State :: struct {
@@ -100,6 +109,12 @@ main :: proc() {
 	rl.InitWindow(1280, 700, "Odin + Raylib")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
+
+	// Load extra gamepad mappings (see gamepad_mappings.txt). Some controllers
+	// are not in GLFW's built-in database: they still show up in
+	// IsGamepadAvailable, but every button/axis reads as 0 because GLFW has no
+	// mapping for them. Mappings can only be updated after InitWindow.
+	rl.SetGamepadMappings(strings.clone_to_cstring(GAMEPAD_MAPPINGS))
 
 
 	// initialize game state
@@ -129,33 +144,10 @@ main :: proc() {
 
 
 	for !rl.WindowShouldClose() {
+		free_all(context.temp_allocator)
+
 		rl.BeginDrawing()
 		defer rl.EndDrawing()
-
-		{ 	// draw
-			rl.ClearBackground(rl.BLUE)
-
-			// draw bullets
-			for bullet in state.bullets {
-				bullet.is_firing or_continue
-				rl.DrawCircleV(bullet.position, BULLET_SIZE, rl.GREEN)
-			}
-
-			// draw player
-			rl.DrawPoly(
-				center = state.player_position,
-				sides = 5,
-				radius = state.player_size,
-				rotation = state.player_rotation,
-				color = state.player_color,
-			)
-
-			// draw enemies
-			for enemy in state.enemies {
-				enemy.is_active or_continue
-				rl.DrawCircleV(enemy.position, enemy.size, enemy.color)
-			}
-		}
 
 		{ 	// Handle Input
 
@@ -173,65 +165,127 @@ main :: proc() {
 				}
 			}
 
-			// movement
-			switch {
-			// Diagnals
-			case rl.IsKeyDown(state.controls.move_east) && rl.IsKeyDown(state.controls.move_north):
-				state.player_position += direction_vectors[.NorthEast] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_east) && rl.IsKeyDown(state.controls.move_south):
-				state.player_position += direction_vectors[.SouthEast] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_west) && rl.IsKeyDown(state.controls.move_north):
-				state.player_position += direction_vectors[.NorthWest] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_west) && rl.IsKeyDown(state.controls.move_south):
-				state.player_position += direction_vectors[.SouthWest] * PLAYER_SPEED
-
-			// Normal
-			case rl.IsKeyDown(state.controls.move_east):
-				state.player_position += direction_vectors[.East] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_west):
-				state.player_position += direction_vectors[.West] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_north):
-				state.player_position += direction_vectors[.North] * PLAYER_SPEED
-			case rl.IsKeyDown(state.controls.move_south):
-				state.player_position += direction_vectors[.South] * PLAYER_SPEED
-
-			}
-
-			// shoot a bullet
-			if ticked(state.can_shoot_ticker) {
-				// determin direction
-				shoot_direction: Maybe(Direction)
+			// Keyboard
+			if !rl.IsGamepadAvailable(0) {
+				// movement
 				switch {
-				// ordinal
-				case rl.IsKeyDown(state.controls.shoot_north) &&
-					 rl.IsKeyDown(state.controls.shoot_west):
-					shoot_direction = .NorthWest
-				case rl.IsKeyDown(state.controls.shoot_north) &&
-					 rl.IsKeyDown(state.controls.shoot_east):
-					shoot_direction = .NorthEast
-				case rl.IsKeyDown(state.controls.shoot_south) &&
-					 rl.IsKeyDown(state.controls.shoot_west):
-					shoot_direction = .SouthWest
-				case rl.IsKeyDown(state.controls.shoot_south) &&
-					 rl.IsKeyDown(state.controls.shoot_east):
-					shoot_direction = .SouthEast
+				// Ordinals
+				case rl.IsKeyDown(state.controls.move_east) &&
+					 rl.IsKeyDown(state.controls.move_north):
+					state.player_position += direction_vectors[.NorthEast] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_east) &&
+					 rl.IsKeyDown(state.controls.move_south):
+					state.player_position += direction_vectors[.SouthEast] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_west) &&
+					 rl.IsKeyDown(state.controls.move_north):
+					state.player_position += direction_vectors[.NorthWest] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_west) &&
+					 rl.IsKeyDown(state.controls.move_south):
+					state.player_position += direction_vectors[.SouthWest] * PLAYER_SPEED
 
-				// cardinal
-				case rl.IsKeyDown(state.controls.shoot_west): shoot_direction = .West
-				case rl.IsKeyDown(state.controls.shoot_east): shoot_direction = .East
-				case rl.IsKeyDown(state.controls.shoot_north): shoot_direction = .North
-				case rl.IsKeyDown(state.controls.shoot_south): shoot_direction = .South
+				// Cardinals
+				case rl.IsKeyDown(state.controls.move_east):
+					state.player_position += direction_vectors[.East] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_west):
+					state.player_position += direction_vectors[.West] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_north):
+					state.player_position += direction_vectors[.North] * PLAYER_SPEED
+				case rl.IsKeyDown(state.controls.move_south):
+					state.player_position += direction_vectors[.South] * PLAYER_SPEED
 
 				}
 
-				// shoot the bullet
-				if dir, ok := shoot_direction.?; ok {
-					for &bullet in state.bullets {
-						if bullet.is_firing do continue
-						bullet = Bullet{state.player_position, dir, true}
-						break
+				// shoot a bullet
+				if ticked(state.can_shoot_ticker) {
+					// determin direction
+					shoot_direction: Maybe(Direction)
+					switch {
+					// ordinal
+					case rl.IsKeyDown(state.controls.shoot_north) &&
+						 rl.IsKeyDown(state.controls.shoot_west):
+						shoot_direction = .NorthWest
+					case rl.IsKeyDown(state.controls.shoot_north) &&
+						 rl.IsKeyDown(state.controls.shoot_east):
+						shoot_direction = .NorthEast
+					case rl.IsKeyDown(state.controls.shoot_south) &&
+						 rl.IsKeyDown(state.controls.shoot_west):
+						shoot_direction = .SouthWest
+					case rl.IsKeyDown(state.controls.shoot_south) &&
+						 rl.IsKeyDown(state.controls.shoot_east):
+						shoot_direction = .SouthEast
+
+					// cardinal
+					case rl.IsKeyDown(state.controls.shoot_west): shoot_direction = .West
+					case rl.IsKeyDown(state.controls.shoot_east): shoot_direction = .East
+					case rl.IsKeyDown(state.controls.shoot_north): shoot_direction = .North
+					case rl.IsKeyDown(state.controls.shoot_south): shoot_direction = .South
+
+					}
+
+					// shoot the bullet
+					if dir, ok := shoot_direction.?; ok {
+						for &bullet in state.bullets {
+							if bullet.is_firing do continue
+							bullet = Bullet{state.player_position, {0, 1}, true}
+							break
+						}
 					}
 				}
+			}
+
+			// Controller
+			if rl.IsGamepadAvailable(0) {
+				// get axis values
+				stick_left_x := rl.GetGamepadAxisMovement(0, .LEFT_X)
+				stick_left_y := rl.GetGamepadAxisMovement(0, .LEFT_Y)
+				stick_right_x := rl.GetGamepadAxisMovement(0, .RIGHT_X)
+				stick_right_y := rl.GetGamepadAxisMovement(0, .RIGHT_Y)
+
+				{ 	// move
+
+					// radial deadzone: ignore small stick movement and scale the rest so
+					// that a half-tilted stick moves at half speed
+					stick := rl.Vector2{stick_left_x, stick_left_y}
+					strength := magnitude(stick)
+					if strength > DEADZONE {
+						speed := PLAYER_SPEED * min((strength - DEADZONE) / (1 - DEADZONE), 1)
+						state.player_position += normalize(stick) * speed
+					}
+				}
+
+				{ 	// shoot
+					stick := rl.Vector2{stick_right_x, stick_right_y}
+					if magnitude(stick) > DEADZONE && ticked(state.can_shoot_ticker) {
+						shoot_direction := normalize(stick)
+						for &bullet in state.bullets {
+							if bullet.is_firing do continue
+							bullet = Bullet{state.player_position, shoot_direction, true}
+							break
+						}
+					}
+				}
+
+				// debug info
+				rl.DrawText(
+					fmt.ctprintf("Controller On: %s", rl.GetGamepadName(0)),
+					5,
+					5,
+					10,
+					rl.BLACK,
+				)
+				rl.DrawText(
+					fmt.ctprintf(
+						"L: %.2f, %.2f  R: %.2f, %.2f",
+						stick_left_x,
+						stick_left_y,
+						stick_right_x,
+						stick_right_y,
+					),
+					5,
+					18,
+					10,
+					rl.BLACK,
+				)
 			}
 		}
 
@@ -251,7 +305,7 @@ main :: proc() {
 						bullet.is_firing = false
 						continue
 					}
-					bullet.position += direction_vectors[bullet.direction] * (BULLET_SPEED / 8)
+					bullet.position += bullet.direction * (BULLET_SPEED / 8)
 				}
 
 				// handle collisions with enemies
@@ -266,7 +320,6 @@ main :: proc() {
 						}
 					}
 				}
-
 			}
 		}
 
@@ -316,7 +369,29 @@ main :: proc() {
 			}
 		}
 
-		{ 	// handle collisions
+		{ 	// draw
+			rl.ClearBackground(rl.BLUE)
+
+			// draw bullets
+			for bullet in state.bullets {
+				bullet.is_firing or_continue
+				rl.DrawCircleV(bullet.position, BULLET_SIZE, rl.GREEN)
+			}
+
+			// draw player
+			rl.DrawPoly(
+				center = state.player_position,
+				sides = 5,
+				radius = state.player_size,
+				rotation = state.player_rotation,
+				color = state.player_color,
+			)
+
+			// draw enemies
+			for enemy in state.enemies {
+				enemy.is_active or_continue
+				rl.DrawCircleV(enemy.position, enemy.size, enemy.color)
+			}
 		}
 
 		// timers
@@ -358,4 +433,15 @@ is_outside_or_touching_bounds :: proc(v: rl.Vector2) -> bool {
 is_colliding :: proc(a, b: rl.Vector2, radius_a, radius_b: f32) -> bool {
 	distance := math.sqrt(math.abs(math.pow(a.x - b.x, 2)) + math.abs(math.pow(a.y - b.y, 2)))
 	return distance < (radius_a + radius_b)
+}
+
+magnitude :: proc(v: rl.Vector2) -> f32 {
+	return math.sqrt((v.x * v.x) + (v.y * v.y))
+}
+
+normalize :: proc(v: rl.Vector2) -> rl.Vector2 {
+	mag := magnitude(v)
+	if mag == 0 do return {0, 0}
+
+	return {v.x / mag, v.y / mag}
 }
