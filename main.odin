@@ -6,14 +6,21 @@ import "core:math/rand"
 import "core:strings"
 import rl "vendor:raylib"
 
+// math consts
+HALF_SQRT_TWO: f32 : math.SQRT_TWO / 2
+
+// array sizes
+MAX_BULLETS :: 128
+MAX_ENEMIES :: 128
+
+// player
 PLAYER_SPEED :: 4
 BULLET_SPEED :: 45
 BULLET_SIZE :: 4.5
-MAX_BULLETS :: 128
-MAX_ENEMIES :: 128
-RELOAD_TIME :: 2 // timed in frames
-PLAYER_SIZE_TIME :: 80
-HALF_SQRT_TWO: f32 : math.SQRT_TWO / 2
+DAMAGE_COOLDOWN_TIME :: 90 // 3 seconds
+DAMAGE_FLASH_RATE :: 15
+RELOAD_RATE :: 2 // timed in frames
+PLAYER_SIZE_RATE :: 80
 
 // Controller Deadzones
 DEADZONE :: 0.1
@@ -23,7 +30,7 @@ DEADZONE :: 0.1
 GAMEPAD_MAPPINGS :: #load("gamepad_mappings.txt", string)
 
 // enemy consts
-ENEMY_SWITCH_DIRECTION_TIME :: 20
+ENEMY_SWITCH_DIRECTION_TIME :: 5
 
 Direction :: enum {
 	North,
@@ -85,27 +92,42 @@ Enemies := [EnemyType]Enemy {
 	.Evil = {health = 10, size = 20, speed = 4, color = rl.RED},
 }
 
-State :: struct {
-	controls        : Controls,
+PlayerState :: enum {
+	Normal,
+	Damaged,
+}
 
-	// player
-	player_position : rl.Vector2,
-	player_rotation : f32,
-	player_size     : f32,
-	player_color    : rl.Color,
-	can_shoot_ticker: TickerHandle,
-	size_ticker     : TickerHandle,
-	is_growing      : bool,
+Player :: struct {
+	state              : PlayerState,
+	health             : int,
+	position           : rl.Vector2,
+	rotation           : f32,
+	size               : f32,
+	color              : rl.Color,
+
+	// tickers/timers
+	damage_cooldown    : TimerHandle,
+	can_shoot_ticker   : TickerHandle,
+	size_ticker        : TickerHandle,
+	damage_flash_ticker: TickerHandle,
+	is_growing         : bool,
+}
+
+GameState :: struct {
+	game_over: bool,
+	controls : Controls,
+	player   : Player,
 
 	// other entities
-	bullets         : [MAX_BULLETS]Bullet,
-	enemies         : [MAX_ENEMIES]Enemy,
+	bullets  : [MAX_BULLETS]Bullet,
+	enemies  : [MAX_ENEMIES]Enemy,
 }
 
 // Game state is statically allocated
-state: State
+game: GameState
 
 main :: proc() {
+	context.allocator = context.temp_allocator
 	rl.InitWindow(1280, 700, "Odin + Raylib")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
@@ -116,15 +138,20 @@ main :: proc() {
 	// mapping for them. Mappings can only be updated after InitWindow.
 	rl.SetGamepadMappings(strings.clone_to_cstring(GAMEPAD_MAPPINGS))
 
-
 	// initialize game state
-	state = State {
-		player_position = {f32(rl.GetScreenWidth() / 2), f32(rl.GetScreenHeight() / 2)},
-		player_size = 20,
-		player_color = rl.GOLD,
-		is_growing = true,
-		size_ticker = new_ticker(PLAYER_SIZE_TIME),
-		can_shoot_ticker = new_ticker(RELOAD_TIME),
+	game = GameState {
+		player = Player {
+			health              = 7,
+			position            = {f32(rl.GetScreenWidth() / 2), f32(rl.GetScreenHeight() / 2)},
+			size                = 20,
+			color               = rl.GOLD,
+			is_growing          = true,
+			// tickers/timers
+			damage_cooldown     = new_timer(0),
+			size_ticker         = new_ticker(PLAYER_SIZE_RATE),
+			can_shoot_ticker    = new_ticker(RELOAD_RATE),
+			damage_flash_ticker = new_ticker(DAMAGE_FLASH_RATE),
+		},
 		controls = Controls {
 			move_west = .M,
 			move_east = .K,
@@ -149,11 +176,25 @@ main :: proc() {
 		rl.BeginDrawing()
 		defer rl.EndDrawing()
 
+		if game.game_over {
+			rl.ClearBackground(rl.BLUE)
+			game_over_text := strings.clone_to_cstring("Game Over")
+			width := rl.MeasureText(game_over_text, 24)
+			rl.DrawText(
+				text = game_over_text,
+				posX = rl.GetScreenWidth() / 2 - width / 2,
+				posY = rl.GetScreenHeight() / 2,
+				fontSize = 24,
+				color = rl.RED,
+			)
+			continue
+		}
+
 		{ 	// Handle Input
 
 			// swap controls
 			if rl.IsKeyPressed(.TAB) {
-				state.controls = Controls {
+				game.controls = Controls {
 					shoot_west  = .LEFT,
 					shoot_east  = .RIGHT,
 					shoot_north = .UP,
@@ -170,63 +211,63 @@ main :: proc() {
 				// movement
 				switch {
 				// Ordinals
-				case rl.IsKeyDown(state.controls.move_east) &&
-					 rl.IsKeyDown(state.controls.move_north):
-					state.player_position += direction_vectors[.NorthEast] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_east) &&
-					 rl.IsKeyDown(state.controls.move_south):
-					state.player_position += direction_vectors[.SouthEast] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_west) &&
-					 rl.IsKeyDown(state.controls.move_north):
-					state.player_position += direction_vectors[.NorthWest] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_west) &&
-					 rl.IsKeyDown(state.controls.move_south):
-					state.player_position += direction_vectors[.SouthWest] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_east) &&
+					 rl.IsKeyDown(game.controls.move_north):
+					game.player.position += direction_vectors[.NorthEast] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_east) &&
+					 rl.IsKeyDown(game.controls.move_south):
+					game.player.position += direction_vectors[.SouthEast] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_west) &&
+					 rl.IsKeyDown(game.controls.move_north):
+					game.player.position += direction_vectors[.NorthWest] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_west) &&
+					 rl.IsKeyDown(game.controls.move_south):
+					game.player.position += direction_vectors[.SouthWest] * PLAYER_SPEED
 
 				// Cardinals
-				case rl.IsKeyDown(state.controls.move_east):
-					state.player_position += direction_vectors[.East] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_west):
-					state.player_position += direction_vectors[.West] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_north):
-					state.player_position += direction_vectors[.North] * PLAYER_SPEED
-				case rl.IsKeyDown(state.controls.move_south):
-					state.player_position += direction_vectors[.South] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_east):
+					game.player.position += direction_vectors[.East] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_west):
+					game.player.position += direction_vectors[.West] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_north):
+					game.player.position += direction_vectors[.North] * PLAYER_SPEED
+				case rl.IsKeyDown(game.controls.move_south):
+					game.player.position += direction_vectors[.South] * PLAYER_SPEED
 
 				}
 
 				// shoot a bullet
-				if ticked(state.can_shoot_ticker) {
+				if ticked(game.player.can_shoot_ticker) {
 					// determin direction
 					shoot_direction: Maybe(Direction)
 					switch {
 					// ordinal
-					case rl.IsKeyDown(state.controls.shoot_north) &&
-						 rl.IsKeyDown(state.controls.shoot_west):
+					case rl.IsKeyDown(game.controls.shoot_north) &&
+						 rl.IsKeyDown(game.controls.shoot_west):
 						shoot_direction = .NorthWest
-					case rl.IsKeyDown(state.controls.shoot_north) &&
-						 rl.IsKeyDown(state.controls.shoot_east):
+					case rl.IsKeyDown(game.controls.shoot_north) &&
+						 rl.IsKeyDown(game.controls.shoot_east):
 						shoot_direction = .NorthEast
-					case rl.IsKeyDown(state.controls.shoot_south) &&
-						 rl.IsKeyDown(state.controls.shoot_west):
+					case rl.IsKeyDown(game.controls.shoot_south) &&
+						 rl.IsKeyDown(game.controls.shoot_west):
 						shoot_direction = .SouthWest
-					case rl.IsKeyDown(state.controls.shoot_south) &&
-						 rl.IsKeyDown(state.controls.shoot_east):
+					case rl.IsKeyDown(game.controls.shoot_south) &&
+						 rl.IsKeyDown(game.controls.shoot_east):
 						shoot_direction = .SouthEast
 
 					// cardinal
-					case rl.IsKeyDown(state.controls.shoot_west): shoot_direction = .West
-					case rl.IsKeyDown(state.controls.shoot_east): shoot_direction = .East
-					case rl.IsKeyDown(state.controls.shoot_north): shoot_direction = .North
-					case rl.IsKeyDown(state.controls.shoot_south): shoot_direction = .South
+					case rl.IsKeyDown(game.controls.shoot_west): shoot_direction = .West
+					case rl.IsKeyDown(game.controls.shoot_east): shoot_direction = .East
+					case rl.IsKeyDown(game.controls.shoot_north): shoot_direction = .North
+					case rl.IsKeyDown(game.controls.shoot_south): shoot_direction = .South
 
 					}
 
 					// shoot the bullet
 					if dir, ok := shoot_direction.?; ok {
-						for &bullet in state.bullets {
+						for &bullet in game.bullets {
 							if bullet.is_firing do continue
-							bullet = Bullet{state.player_position, {0, 1}, true}
+							bullet = Bullet{game.player.position, direction_vectors[dir], true}
 							break
 						}
 					}
@@ -249,17 +290,17 @@ main :: proc() {
 					strength := magnitude(stick)
 					if strength > DEADZONE {
 						speed := PLAYER_SPEED * min((strength - DEADZONE) / (1 - DEADZONE), 1)
-						state.player_position += normalize(stick) * speed
+						game.player.position += normalize(stick) * speed
 					}
 				}
 
 				{ 	// shoot
 					stick := rl.Vector2{stick_right_x, stick_right_y}
-					if magnitude(stick) > DEADZONE && ticked(state.can_shoot_ticker) {
+					if magnitude(stick) > DEADZONE && ticked(game.player.can_shoot_ticker) {
 						shoot_direction := normalize(stick)
-						for &bullet in state.bullets {
+						for &bullet in game.bullets {
 							if bullet.is_firing do continue
-							bullet = Bullet{state.player_position, shoot_direction, true}
+							bullet = Bullet{game.player.position, shoot_direction, true}
 							break
 						}
 					}
@@ -295,7 +336,7 @@ main :: proc() {
 			// do collision detection 8 times per frame to avoid bullets passing through enemies
 			for _ in 0 ..< 8 {
 				// move bullets
-				for &bullet in state.bullets {
+				for &bullet in game.bullets {
 					count += 1
 					if !bullet.is_firing {
 						continue
@@ -309,9 +350,9 @@ main :: proc() {
 				}
 
 				// handle collisions with enemies
-				for &bullet in state.bullets {
+				for &bullet in game.bullets {
 					bullet.is_firing or_continue
-					for &enemy in state.enemies {
+					for &enemy in game.enemies {
 						enemy.is_active or_continue
 						if is_colliding(enemy.position, bullet.position, enemy.size, BULLET_SIZE) {
 							bullet.is_firing = false
@@ -324,47 +365,66 @@ main :: proc() {
 		}
 
 		{ 	// handle enemies
-			for &enemy in state.enemies {
+			for &enemy in game.enemies {
 				enemy.is_active or_continue
 				enemy.position += enemy.direction * enemy.speed
 
 				if is_outside_or_touching_bounds(enemy.position) {
-					reset(enemy.switch_direction_ticker)
+					reset_ticker(enemy.switch_direction_ticker)
 					enemy.direction *= -1
 				}
 
 				if ticked(enemy.switch_direction_ticker) {
-					enemy.direction = direction_vectors[rand.choice_enum(Direction)]
+					turn_amount := rand.float32_range(-0.05, 0.05)
+					enemy.direction = normalize(rotate_vector(enemy.direction, turn_amount))
 				}
 
 			}
 		}
 
 		{ 	// handle player
-			state.player_rotation += 0.3
-			if state.player_rotation > 360 do state.player_rotation = 0
+			game.player.rotation += 0.3
+			if game.player.rotation > 360 do game.player.rotation = 0
 
 
 			// size
-			if state.is_growing {
-				state.player_size += 0.05
+			if game.player.is_growing {
+				game.player.size += 0.05
 			} else {
-				state.player_size -= 0.05
+				game.player.size -= 0.05
 			}
-			if ticked(state.size_ticker) {
-				state.is_growing = !state.is_growing
+			if ticked(game.player.size_ticker) {
+				game.player.is_growing = !game.player.is_growing
 			}
 
-			// handle player health
-			for &enemy in state.enemies {
-				enemy.is_active or_continue
-				if is_colliding(
-					enemy.position,
-					state.player_position,
-					enemy.size,
-					state.player_size,
-				) {
-					state.player_color = rl.RED
+			switch game.player.state {
+			case .Normal: for &enemy in game.enemies {
+						enemy.is_active or_continue
+						if is_colliding(
+							enemy.position,
+							game.player.position,
+							enemy.size,
+							game.player.size,
+						) {
+							set_timer(game.player.damage_cooldown, DAMAGE_COOLDOWN_TIME)
+							game.player.state = .Damaged
+							game.player.health -= 1
+							if game.player.health == 0 do game.game_over = true
+						}
+					}
+			case .Damaged:
+				// handle damage
+				if ticked(game.player.damage_flash_ticker) {
+					if game.player.color == rl.RED {
+						game.player.color = rl.GOLD
+					} else {
+						game.player.color = rl.RED
+					}
+				}
+
+				if done(game.player.damage_cooldown) {
+					game.player.color = rl.GOLD
+					game.player.state = .Normal
 				}
 			}
 		}
@@ -373,25 +433,34 @@ main :: proc() {
 			rl.ClearBackground(rl.BLUE)
 
 			// draw bullets
-			for bullet in state.bullets {
+			for bullet in game.bullets {
 				bullet.is_firing or_continue
 				rl.DrawCircleV(bullet.position, BULLET_SIZE, rl.GREEN)
 			}
 
 			// draw player
 			rl.DrawPoly(
-				center = state.player_position,
+				center = game.player.position,
 				sides = 5,
-				radius = state.player_size,
-				rotation = state.player_rotation,
-				color = state.player_color,
+				radius = game.player.size,
+				rotation = game.player.rotation,
+				color = game.player.color,
 			)
 
 			// draw enemies
-			for enemy in state.enemies {
+			for enemy in game.enemies {
 				enemy.is_active or_continue
 				rl.DrawCircleV(enemy.position, enemy.size, enemy.color)
 			}
+
+			// UI
+			rl.DrawText(
+				text = strings.clone_to_cstring(fmt.tprintf("Health: %d", game.player.health)),
+				posX = 10,
+				posY = 10,
+				fontSize = 24,
+				color = rl.BLACK,
+			)
 		}
 
 		// timers
@@ -400,10 +469,11 @@ main :: proc() {
 }
 
 spawn_enemy :: proc(type: EnemyType) {
-	for &enemy in state.enemies {
+	for &enemy in game.enemies {
 		(!enemy.is_active) or_continue
 
 		enemy = Enemies[type]
+		enemy.direction = direction_vectors[rand.choice_enum(Direction)]
 		enemy.is_active = true
 		enemy.position = {
 			rand.float32_range(5, f32(rl.GetScreenWidth()) - 5),
@@ -444,4 +514,11 @@ normalize :: proc(v: rl.Vector2) -> rl.Vector2 {
 	if mag == 0 do return {0, 0}
 
 	return {v.x / mag, v.y / mag}
+}
+
+rotate_vector :: proc(v: rl.Vector2, turns: f32) -> rl.Vector2 {
+	return {
+		(v.x * math.cos(turns * math.TAU)) - (v.y * math.sin(turns * math.TAU)),
+		(v.x * math.sin(turns * math.TAU)) + (v.y * math.cos(turns * math.TAU)),
+	}
 }

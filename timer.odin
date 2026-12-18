@@ -32,12 +32,16 @@ new_timer :: proc(time: int = 0) -> TimerHandle {
 	return -1
 }
 
-new_ticker :: proc(reset: int, time: int = 0, loc := #caller_location) -> TickerHandle {
+new_ticker :: proc(
+	reset_time: int,
+	initial_time: int = 0,
+	loc := #caller_location,
+) -> TickerHandle {
 	for &ticker, i in tickers {
 		if !ticker.active {
 			ticker.active = true
-			ticker.time = time
-			ticker.reset_time = reset
+			ticker.time = initial_time
+			ticker.reset_time = reset_time
 			return TickerHandle(i)
 		}
 	}
@@ -81,6 +85,11 @@ ticked :: proc(handle: TickerHandle) -> bool {
 	return tickers[int(handle)].time == 0
 }
 
-reset :: proc(handle: TickerHandle) {
+
+reset_ticker :: proc(handle: TickerHandle) {
 	tickers[int(handle)].time = tickers[int(handle)].reset_time
+}
+
+set_timer :: proc(handle: TimerHandle, time: int) {
+	timers[int(handle)].time = time
 }

@@ -1,0 +1,11 @@
+# Extra gamepad mappings loaded at runtime with rl.SetGamepadMappings (after InitWindow).
+#
+# GLFW's built-in database does not include every controller, and the upstream
+# SDL database has no macOS entry for the Hand Held Legend "GC Ultimate" (it
+# only ships Windows/Linux GUIDs). Without a mapping, GLFW still reports the
+# pad as present (rl.IsGamepadAvailable == true), but every axis and button
+# reads as 0, so the sticks appear dead.
+#
+# GUID below is the macOS USB GUID reported by glfwGetJoystickGUID.
+# Button/axis assignments are taken from the SDL_GameControllerDB entry.
+030000008a2e0000dd10000000010000,Hand Held Legend GC Ultimate,a:b0,b:b2,back:b17,dpdown:b5,dpleft:b6,dpright:b7,dpup:b4,guide:b18,leftshoulder:b10,leftstick:b8,lefttrigger:a3,leftx:a0,lefty:a1,misc1:b19,misc2:b24,paddle1:b13,paddle2:b12,rightshoulder:b11,rightstick:b9,righttrigger:a4,rightx:a2,righty:a5,start:b16,x:b1,y:b3,platform:Mac OS X,
