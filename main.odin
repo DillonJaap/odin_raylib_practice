@@ -128,6 +128,8 @@ game: GameState
 
 main :: proc() {
 	context.allocator = context.temp_allocator
+
+	// Raylib setup
 	rl.InitWindow(1280, 700, "Odin + Raylib")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
@@ -138,36 +140,40 @@ main :: proc() {
 	// mapping for them. Mappings can only be updated after InitWindow.
 	rl.SetGamepadMappings(strings.clone_to_cstring(GAMEPAD_MAPPINGS))
 
-	// initialize game state
-	game = GameState {
-		player = Player {
-			health              = 7,
-			position            = {f32(rl.GetScreenWidth() / 2), f32(rl.GetScreenHeight() / 2)},
-			size                = 20,
-			color               = rl.GOLD,
-			is_growing          = true,
-			// tickers/timers
-			damage_cooldown     = new_timer(0),
-			size_ticker         = new_ticker(PLAYER_SIZE_RATE),
-			can_shoot_ticker    = new_ticker(RELOAD_RATE),
-			damage_flash_ticker = new_ticker(DAMAGE_FLASH_RATE),
-		},
-		controls = Controls {
-			move_west = .M,
-			move_east = .K,
-			move_north = .V,
-			move_south = .C,
-			shoot_west = .F,
-			shoot_east = .H,
-			shoot_north = .P,
-			shoot_south = .D,
-		},
-	}
+	{ 	// initialize game state
+		game = GameState {
+			player = Player {
+				health              = 7,
+				position            = {
+					f32(rl.GetScreenWidth() / 2),
+					f32(rl.GetScreenHeight() / 2),
+				},
+				size                = 20,
+				color               = rl.GOLD,
+				is_growing          = true,
+				// tickers/timers
+				damage_cooldown     = new_timer(0),
+				size_ticker         = new_ticker(PLAYER_SIZE_RATE),
+				can_shoot_ticker    = new_ticker(RELOAD_RATE),
+				damage_flash_ticker = new_ticker(DAMAGE_FLASH_RATE),
+			},
+			controls = Controls {
+				move_west = .M,
+				move_east = .K,
+				move_north = .V,
+				move_south = .C,
+				shoot_west = .F,
+				shoot_east = .H,
+				shoot_north = .P,
+				shoot_south = .D,
+			},
+		}
 
-	spawn_enemy(.Basic)
-	spawn_enemy(.Basic)
-	spawn_enemy(.Basic)
-	spawn_enemy(.Evil)
+		spawn_enemy(.Basic)
+		spawn_enemy(.Basic)
+		spawn_enemy(.Basic)
+		spawn_enemy(.Evil)
+	}
 
 
 	for !rl.WindowShouldClose() {
