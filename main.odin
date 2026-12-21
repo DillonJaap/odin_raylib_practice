@@ -19,7 +19,7 @@ BULLET_SPEED :: 45
 BULLET_SIZE :: 4.5
 DAMAGE_COOLDOWN_TIME :: 90 // 3 seconds
 DAMAGE_FLASH_RATE :: 15
-RELOAD_RATE :: 2 // timed in frames
+RELOAD_RATE :: 8 // timed in frames
 PLAYER_SIZE_RATE :: 80
 
 // Controller Deadzones
@@ -139,6 +139,9 @@ main :: proc() {
 	// IsGamepadAvailable, but every button/axis reads as 0 because GLFW has no
 	// mapping for them. Mappings can only be updated after InitWindow.
 	rl.SetGamepadMappings(strings.clone_to_cstring(GAMEPAD_MAPPINGS))
+
+	// init assets
+	gucky := new_sprite("./GuckyDownLeftAnimated.png", 10, 6)
 
 	{ 	// initialize game state
 		game = GameState {
@@ -445,13 +448,14 @@ main :: proc() {
 			}
 
 			// draw player
-			rl.DrawPoly(
-				center = game.player.position,
-				sides = 5,
-				radius = game.player.size,
-				rotation = game.player.rotation,
-				color = game.player.color,
-			)
+			draw_frame(&gucky, game.player.position, tint = game.player.color)
+			// rl.DrawPoly(
+			// 	center = game.player.position,
+			// 	sides = 5,
+			// 	radius = game.player.size,
+			// 	rotation = game.player.rotation,
+			// 	color = game.player.color,
+			// )
 
 			// draw enemies
 			for enemy in game.enemies {
